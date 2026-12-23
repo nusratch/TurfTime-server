@@ -23,17 +23,26 @@ function checkChosenRole(user, chosenRole) {
   }
 }
 
+// Players and owners can sign up freely. An admin also needs the secret code from .env.
+function checkSignUpRole(role, adminCode) {
+  if (SIGNUP_ROLES.includes(role)) return;
+  if (role !== "admin") throw httpError(400, "Choose player, owner or admin.");
+
+  const secret = process.env.ADMIN_SIGNUP_CODE;
+  if (!secret || adminCode !== secret) {
+    throw httpError(403, "The admin code is not correct.");
+  }
+}
+
 export async function register(req, res) {
-  const { name, email, password, role } = req.body;
+  const { name, email, password, role, adminCode } = req.body;
 
   if (!isText(name, 60)) throw httpError(400, "Enter your name.");
   if (!isEmail(email)) throw httpError(400, "Enter a valid email.");
   if (typeof password !== "string" || password.length < 6) {
     throw httpError(400, "Password must be at least 6 characters.");
   }
-  if (!SIGNUP_ROLES.includes(role)) {
-    throw httpError(400, "Choose player or owner.");
-  }
+  checkSignUpRole(role, adminCode);
 
   const normalizedEmail = email.toLowerCase();
   const existing = await User.findOne({ email: normalizedEmail });
@@ -147,7 +156,7 @@ export async function googleLogin(req, res) {
     }
   } else {
     if (!SIGNUP_ROLES.includes(role)) {
-      throw httpError(403, "No admin account uses this Google email.");
+      throw httpError(403, "No admin account uses this Google email. Sign up as admin with email and password.");
     }
 
     try {
