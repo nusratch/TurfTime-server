@@ -2,6 +2,7 @@ import bcrypt from "bcryptjs";
 import { OAuth2Client } from "google-auth-library";
 import User from "../models/User.js";
 import httpError from "../utils/httpError.js";
+import { SIGNUP_ROLES } from "../utils/constants.js";
 import { isEmail, isText } from "../utils/validate.js";
 import {
   clearTokenCookie,
@@ -14,13 +15,24 @@ function sendLogin(res, user, status = 200) {
   res.status(status).json({ user: user.toPublic() });
 }
 
+// The role in the database is the real one. The role chosen on the login
+// form is only compared with it, so choosing "admin" never makes anyone an admin.
+function checkChosenRole(user, chosenRole) {
+  if (chosenRole && chosenRole !== user.role) {
+    throw httpError(403, `This account is registered as ${user.role}. Choose ${user.role} and try again.`);
+  }
+}
+
 export async function register(req, res) {
-  const { name, email, password } = req.body;
+  const { name, email, password, role } = req.body;
 
   if (!isText(name, 60)) throw httpError(400, "Enter your name.");
   if (!isEmail(email)) throw httpError(400, "Enter a valid email.");
   if (typeof password !== "string" || password.length < 6) {
     throw httpError(400, "Password must be at least 6 characters.");
+  }
+  if (!SIGNUP_ROLES.includes(role)) {
+    throw httpError(400, "Choose player or owner.");
   }
 
   const normalizedEmail = email.toLowerCase();
@@ -37,7 +49,7 @@ export async function register(req, res) {
       name,
       email: normalizedEmail,
       passwordHash: await bcrypt.hash(password, 10),
-      role: "player",
+      role,
     });
   } catch (error) {
     if (error.code === 11000) {
@@ -50,7 +62,7 @@ export async function register(req, res) {
 }
 
 export async function login(req, res) {
-  const { email, password } = req.body;
+  const { email, password, role } = req.body;
 
   if (!isEmail(email) || typeof password !== "string") {
     throw httpError(400, "Enter your email and password.");
@@ -73,11 +85,12 @@ export async function login(req, res) {
     throw httpError(403, "This account has been blocked.");
   }
 
+  checkChosenRole(user, role);
   sendLogin(res, user);
 }
 
 export async function googleLogin(req, res) {
-  const { credential } = req.body;
+  const { credential, role } = req.body;
 
   if (!process.env.GOOGLE_CLIENT_ID) {
     throw httpError(503, "Google sign in is not available right now.");
@@ -126,17 +139,23 @@ export async function googleLogin(req, res) {
       throw httpError(409, "This email is linked to another Google account.");
     }
 
+    checkChosenRole(user, role);
+
     if (!user.googleId) {
       user.googleId = profile.sub;
       await user.save();
     }
   } else {
+    if (!SIGNUP_ROLES.includes(role)) {
+      throw httpError(403, "No admin account uses this Google email.");
+    }
+
     try {
       user = await User.create({
         name: profile.name || normalizedEmail.split("@")[0],
         email: normalizedEmail,
         googleId: profile.sub,
-        role: "player",
+        role,
       });
     } catch (error) {
       if (error.code === 11000) {

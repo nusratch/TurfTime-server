@@ -42,14 +42,14 @@ for (const demo of demoUsers) {
   console.log(`Created ${demo.role}: ${demo.email}`);
 }
 
-if ((await Turf.countDocuments()) === 0) {
-  const owner = await User.findOne({ email: "owner@turftime.test" });
-  for (const turf of demoTurfs.toReversed()) {
-    await Turf.create({ ...turf, owner: owner._id });
-  }
-  console.log(`Created ${demoTurfs.length} turfs.`);
-} else {
-  console.log("Turfs already exist. None added.");
+const owner = await User.findOne({ email: "owner@turftime.test" });
+let added = 0;
+
+for (const turf of demoTurfs.toReversed()) {
+  if (await Turf.exists({ name: turf.name })) continue;
+  await Turf.create({ ...turf, owner: owner._id });
+  added++;
 }
+console.log(`Added ${added} turfs. ${demoTurfs.length - added} were already there.`);
 
 await mongoose.disconnect();

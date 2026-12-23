@@ -10,6 +10,9 @@ export const TURF_PHOTOS = ["01", "02", "03", "05", "06", "07", "08", "09", "10"
 
 export const ROLES = ["player", "owner", "admin"];
 
+// Roles a visitor may pick at sign up. Admin is left out on purpose.
+export const SIGNUP_ROLES = ["player", "owner"];
+
 export const STATUSES = ["Pending", "Paid", "Approved", "Completed", "Cancelled"];
 
 export const PENDING_HOLD_MINUTES = 15;
