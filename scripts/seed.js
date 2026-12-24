@@ -3,6 +3,7 @@ import bcrypt from "bcryptjs";
 import mongoose from "mongoose";
 import connectDB from "../src/config/db.js";
 import User from "../src/models/User.js";
+import Booking from "../src/models/Booking.js";
 import Turf from "../src/models/Turf.js";
 
 const demoUsers = [
@@ -27,19 +28,20 @@ const demoTurfs = [
 
 await connectDB();
 
+
+const removed = await Booking.syncIndexes();
+console.log(`Old booking rules removed: ${removed.length ? removed.join(", ") : "none"}`);
+
 for (const demo of demoUsers) {
-  const exists = await User.findOne({ email: demo.email });
-  if (exists) {
-    console.log(`Already there: ${demo.email}`);
-    continue;
-  }
-  await User.create({
-    name: demo.name,
-    email: demo.email,
-    role: demo.role,
-    passwordHash: await bcrypt.hash(demo.password, 10),
-  });
-  console.log(`Created ${demo.role}: ${demo.email}`);
+  const user = (await User.findOne({ email: demo.email })) || new User({ email: demo.email });
+
+  user.name = demo.name;
+  user.role = demo.role;
+  user.isBlocked = false;
+  user.passwordHash = await bcrypt.hash(demo.password, 10);
+  await user.save();
+
+  console.log(`Ready: ${demo.email} (${demo.role})`);
 }
 
 const owner = await User.findOne({ email: "owner@turftime.test" });
