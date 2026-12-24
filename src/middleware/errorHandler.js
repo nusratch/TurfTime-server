@@ -5,7 +5,7 @@ export function notFound(req, res) {
 export function errorHandler(error, req, res, next) {
   if (res.headersSent) return next(error);
 
- 
+
   if (error.type?.startsWith("Stripe")) {
     console.error(`${error.type}: ${error.message}`);
     return res.status(502).json({ message: "The payment page could not be opened. Please try again later." });

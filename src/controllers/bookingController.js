@@ -33,6 +33,9 @@ export async function createBooking(req, res) {
 
   const turf = await Turf.findById(turfId);
   if (!turf) throw httpError(404, "Turf not found.");
+  if (!turf.openHours.includes(hour)) {
+    throw httpError(400, "The owner does not offer that slot. Choose another.");
+  }
 
   await releaseUnpaidHolds();
 
@@ -107,6 +110,73 @@ export async function startCheckout(req, res) {
   res.json({ url: session.url });
 }
 
+function isPaidInFull(booking, session) {
+  return (
+    session.payment_status === "paid" &&
+    session.metadata?.bookingId === String(booking._id) &&
+    session.amount_total === booking.amount * 100
+  );
+}
+
+// Used by the webhook and by confirmPayment. They can run at the same moment,
+// so the update only works while the booking is still Pending.
+async function savePayment(booking, session) {
+  const payment = { paidAt: new Date(), stripePaymentId: session.payment_intent };
+
+  const paid = await Booking.findOneAndUpdate(
+    { _id: booking._id, status: "Pending" },
+    { ...payment, status: "Paid" },
+    { returnDocument: "after" }
+  );
+  if (paid) return paid;
+
+  const latest = await Booking.findById(booking._id);
+  if (latest.paidAt) return latest;
+
+  // The booking was cancelled before the money arrived, so send it back.
+  // The key makes Stripe refund only once, even if this runs twice.
+  await getStripe().refunds.create(
+    { payment_intent: session.payment_intent },
+    { idempotencyKey: `late-refund-${booking._id}` }
+  );
+  return Booking.findByIdAndUpdate(
+    booking._id,
+    { ...payment, refunded: true },
+    { returnDocument: "after" }
+  );
+}
+
+// Stripe calls this address itself, so a payment is saved even if the player closes the page.
+export async function stripeWebhook(req, res) {
+  if (!process.env.STRIPE_WEBHOOK_SECRET) {
+    throw httpError(503, "STRIPE_WEBHOOK_SECRET is missing.");
+  }
+
+  let event;
+  try {
+    // The signature proves that the message came from Stripe.
+    event = getStripe().webhooks.constructEvent(
+      req.body,
+      req.headers["stripe-signature"],
+      process.env.STRIPE_WEBHOOK_SECRET
+    );
+  } catch {
+    throw httpError(400, "The webhook signature is not valid.");
+  }
+
+  if (event.type === "checkout.session.completed") {
+    const session = event.data.object;
+    const bookingId = session.metadata?.bookingId;
+    const booking = isId(bookingId) ? await Booking.findById(bookingId) : null;
+
+    if (booking && isPaidInFull(booking, session)) {
+      await savePayment(booking, session);
+    }
+  }
+
+  res.json({ received: true });
+}
+
 export async function confirmPayment(req, res) {
   const booking = await findBooking(req.params.id);
   if (String(booking.player) !== String(req.user._id)) {
@@ -122,33 +192,13 @@ export async function confirmPayment(req, res) {
 
   const stripe = getStripe();
   const session = await stripe.checkout.sessions.retrieve(booking.stripeSessionId);
-  const paidInFull =
-    session.payment_status === "paid" &&
-    session.metadata.bookingId === String(booking._id) &&
-    session.amount_total === booking.amount * 100;
 
-  if (!paidInFull) {
+  if (!isPaidInFull(booking, session)) {
     throw httpError(402, "The payment was not completed.");
   }
 
-  const payment = { paidAt: new Date(), stripePaymentId: session.payment_intent };
-
-  const paid = await Booking.findOneAndUpdate(
-    { _id: booking._id, status: "Pending" },
-    { ...payment, status: "Paid" },
-    { returnDocument: "after" }
-  );
-  if (paid) {
-    return res.json({ booking: paid.toPublic() });
-  }
-
-  await stripe.refunds.create({ payment_intent: session.payment_intent });
-  const late = await Booking.findByIdAndUpdate(
-    booking._id,
-    { ...payment, refunded: true },
-    { returnDocument: "after" }
-  );
-  res.json({ booking: late.toPublic() });
+  const saved = await savePayment(booking, session);
+  res.json({ booking: saved.toPublic() });
 }
 
 export async function listMyBookings(req, res) {

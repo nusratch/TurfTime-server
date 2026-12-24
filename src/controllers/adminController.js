@@ -67,7 +67,7 @@ export async function setBlocked(req, res) {
 }
 
 export async function listAllBookings(req, res) {
-  const bookings = await Booking.find({ paidAt: { $ne: null } })
+  const bookings = await Booking.find()
     .sort({ createdAt: -1 })
     .limit(BOOKINGS_SHOWN)
     .populate(BOOKING_DETAILS);

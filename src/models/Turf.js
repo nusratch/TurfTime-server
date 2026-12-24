@@ -1,5 +1,5 @@
 import mongoose from "mongoose";
-import { AREAS, SIZES } from "../utils/constants.js";
+import { ALL_HOURS, AREAS, SIZES } from "../utils/constants.js";
 
 const turfSchema = new mongoose.Schema(
   {
@@ -13,6 +13,9 @@ const turfSchema = new mongoose.Schema(
     description: { type: String, required: true, trim: true },
     facilities: { type: [String], default: [] },
     photos: { type: [String], default: [] },
+
+    // The slots the owner offers. Older turfs without this field are open all day.
+    openHours: { type: [Number], default: () => [...ALL_HOURS] },
   },
   { timestamps: true, collection: "turfs" }
 );

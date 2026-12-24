@@ -2,7 +2,7 @@ import Turf from "../models/Turf.js";
 import Booking from "../models/Booking.js";
 import Review from "../models/Review.js";
 import httpError from "../utils/httpError.js";
-import { AREAS, SIZES, TURF_PHOTOS } from "../utils/constants.js";
+import { ALL_HOURS, AREAS, SIZES, TURF_PHOTOS } from "../utils/constants.js";
 import { isDateText, todayInDhaka } from "../utils/dates.js";
 import { escapeRegex, isId, isText } from "../utils/validate.js";
 import { getBookedHours, releaseUnpaidHolds } from "../utils/slots.js";
@@ -22,6 +22,7 @@ function toPublic(turf, bookedHours = []) {
     description: turf.description,
     facilities: turf.facilities,
     photos: turf.photos.length > 0 ? turf.photos : [DEFAULT_PHOTO],
+    openHours: turf.openHours,
     bookedHours,
   };
 }
@@ -48,6 +49,15 @@ function readTurfForm(body) {
     .slice(0, 10);
 
   const clean = { name, area, address, size, pricePerHour: price, description, facilities: facilityList };
+
+  const { openHours } = body;
+  if (openHours !== undefined) {
+    if (!Array.isArray(openHours) || !openHours.every((hour) => ALL_HOURS.includes(hour))) {
+      throw httpError(400, "Choose slots from the list.");
+    }
+    if (openHours.length === 0) throw httpError(400, "Choose at least one slot.");
+    clean.openHours = ALL_HOURS.filter((hour) => openHours.includes(hour));
+  }
 
   if (photo) {
     if (!TURF_PHOTOS.includes(photo)) {

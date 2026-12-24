@@ -2,7 +2,7 @@ import bcrypt from "bcryptjs";
 import { OAuth2Client } from "google-auth-library";
 import User from "../models/User.js";
 import httpError from "../utils/httpError.js";
-import { SIGNUP_ROLES } from "../utils/constants.js";
+import { ROLE_NAMES, SIGNUP_ROLES } from "../utils/constants.js";
 import { isEmail, isText } from "../utils/validate.js";
 import {
   clearTokenCookie,
@@ -19,30 +19,22 @@ function sendLogin(res, user, status = 200) {
 // form is only compared with it, so choosing "admin" never makes anyone an admin.
 function checkChosenRole(user, chosenRole) {
   if (chosenRole && chosenRole !== user.role) {
-    throw httpError(403, `This account is registered as ${user.role}. Choose ${user.role} and try again.`);
-  }
-}
-
-// Players and owners can sign up freely. An admin also needs the secret code from .env.
-function checkSignUpRole(role, adminCode) {
-  if (SIGNUP_ROLES.includes(role)) return;
-  if (role !== "admin") throw httpError(400, "Choose player, owner or admin.");
-
-  const secret = process.env.ADMIN_SIGNUP_CODE;
-  if (!secret || adminCode !== secret) {
-    throw httpError(403, "The admin code is not correct.");
+    const name = ROLE_NAMES[user.role];
+    throw httpError(403, `This account is registered as ${name}. Choose ${name} and try again.`);
   }
 }
 
 export async function register(req, res) {
-  const { name, email, password, role, adminCode } = req.body;
+  const { name, email, password, role } = req.body;
 
   if (!isText(name, 60)) throw httpError(400, "Enter your name.");
   if (!isEmail(email)) throw httpError(400, "Enter a valid email.");
   if (typeof password !== "string" || password.length < 6) {
     throw httpError(400, "Password must be at least 6 characters.");
   }
-  checkSignUpRole(role, adminCode);
+  if (!SIGNUP_ROLES.includes(role)) {
+    throw httpError(400, "Choose player or turf owner.");
+  }
 
   const normalizedEmail = email.toLowerCase();
   const existing = await User.findOne({ email: normalizedEmail });
@@ -81,6 +73,10 @@ export async function login(req, res) {
     email: email.toLowerCase(),
   });
 
+  if (user && !user.passwordHash && user.googleId) {
+    throw httpError(401, "This account was made with Google. Use the Google button.");
+  }
+
   const passwordMatches =
     user &&
     user.passwordHash &&
@@ -98,6 +94,22 @@ export async function login(req, res) {
   sendLogin(res, user);
 }
 
+// One shared client, so Google's public keys are downloaded once and reused.
+const googleClient = new OAuth2Client();
+
+async function readGoogleProfile(credential) {
+  const options = { idToken: credential, audience: process.env.GOOGLE_CLIENT_ID };
+
+  let ticket;
+  try {
+    ticket = await googleClient.verifyIdToken(options);
+  } catch {
+    // The first try can fail when the connection to Google is slow. Try once more.
+    ticket = await googleClient.verifyIdToken(options);
+  }
+  return ticket.getPayload();
+}
+
 export async function googleLogin(req, res) {
   const { credential, role } = req.body;
 
@@ -112,17 +124,9 @@ export async function googleLogin(req, res) {
   let profile;
 
   try {
-    const googleClient = new OAuth2Client(
-      process.env.GOOGLE_CLIENT_ID
-    );
-
-    const ticket = await googleClient.verifyIdToken({
-      idToken: credential,
-      audience: process.env.GOOGLE_CLIENT_ID,
-    });
-
-    profile = ticket.getPayload();
-  } catch {
+    profile = await readGoogleProfile(credential);
+  } catch (error) {
+    console.error("Google sign in failed:", error.message);
     throw httpError(401, "Google sign in could not be verified.");
   }
 
@@ -156,7 +160,11 @@ export async function googleLogin(req, res) {
     }
   } else {
     if (!SIGNUP_ROLES.includes(role)) {
-      throw httpError(403, "No admin account uses this Google email. Sign up as admin with email and password.");
+      const message =
+        role === "admin"
+          ? "No admin account uses this Google email."
+          : "You are new here. Choose Player or Turf owner, then click Google again.";
+      throw httpError(403, message);
     }
 
     try {
